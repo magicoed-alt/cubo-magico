@@ -89,6 +89,19 @@ final class Modelo: ObservableObject {
         motor.configurar(config)
     }
 
+    var versaoApp: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
+    }
+
+    func copiarRegistro(_ pronto: @escaping () -> Void) {
+        motor.registro { texto in
+            UIPasteboard.general.string = "Cubo Mágico \(self.versaoApp)\n" + (texto.isEmpty ? "(registro vazio)" : texto)
+            pronto()
+        }
+    }
+
     func mudarIdioma(_ l: String) {
         var c = config
         c.aplicarIdioma(l)
@@ -111,6 +124,18 @@ final class Modelo: ObservableObject {
                     var c = calibracoes()
                     c[id.uuidString] = raw
                     UserDefaults.standard.set(c, forKey: "calibracoes")
+                }
+            case "setConfig":
+                // o motor percebeu que você gira esquerda/baixo/trás no outro sentido e ajustou
+                if let k = a["key"] as? String, let v = a["value"] as? Bool {
+                    var c = config
+                    switch k {
+                    case "invertLeft": c.invertLeft = v
+                    case "invertBottom": c.invertBottom = v
+                    case "invertBack": c.invertBack = v
+                    default: break
+                    }
+                    config = c
                 }
             case "captured":
                 if let slot = a["slot"] as? Int, let f = a["facelet"] as? String {

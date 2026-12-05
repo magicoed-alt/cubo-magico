@@ -99,6 +99,14 @@ final class Motor {
         }
     }
 
+    /// registro dos últimos giros (diagnóstico)
+    func registro(_ pronto: @escaping (String) -> Void) {
+        fila.async {
+            let s = self.chamar("E_log", [])
+            DispatchQueue.main.async { pronto(s) }
+        }
+    }
+
     func configurar(_ config: Config) {
         guard let d = try? JSONEncoder().encode(config), let s = String(data: d, encoding: .utf8) else { return }
         fila.async {

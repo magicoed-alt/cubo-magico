@@ -24,10 +24,10 @@ function mago(k, top, right, erros){
   const posVec=[up, rt, fr, neg(up), neg(rt), neg(fr)];
   let guard=0, lidas=0;
   while (guard++ < 300) {
-    const r=ui().run; if(!r || !['armed','orient1','orient2','guide'].includes(r.phase)) break;
+    const r=ui().run; if(!r || !['armed','orient1','orient1r','orient2','guide'].includes(r.phase)) break;
     if (falas.length===lidas) { wait(3300); if (falas.length===lidas) break; }  // espera a repetição
     let txt=falas[falas.length-1]; lidas=falas.length;
-    txt=txt.replace(/^(corrige|não|correction|no), /,'').replace(/^(agora gire|now turn) /,'');
+    txt=txt.replace(/^(corrige|não|correction|no|de novo|again), /,'').replace(/^(agora gire|now turn) /,'');
     const [nome, dir]=txt.split(' ');
     const pi=NOMES.indexOf(nome); ok(pi>=0 && dir in DIR, 'fala estranha: '+txt);
     const face=VEC.findIndex(v=>same(v,posVec[pi]));
@@ -50,6 +50,8 @@ for (let trial=0; trial<20; trial++){
     if (s>0) { wait(7300); }
     const k=R(2); let top=R(6), right; do { right=R(6);} while(right%3===top%3);
     // às vezes ele erra a "direita" girando cima/baixo
+    // giro sem querer da face DIREITA logo depois do "cima frente" (o caso do vídeo de 05/12)
+    if (trial%4===3) turn(k, right*3);
     mago(k, top, right, trial>=10);
     if (pl[s].type==='match') ok(Cube.equals(phys[k],phys[1-k]),'igualou');
     else ok(Cube.isSolved(phys[k]),'resolveu');

@@ -27,6 +27,12 @@ O toque na haste do óculos (play/pause) **repete** a instrução. Durante a esp
 
 Antes de cada etapa o app fala o nome dela ("solve the cube", "matching cubes" ou o nome falado que você escrever, ex.: "prediction"). No último giro a fala começa com **"now turn"** ("agora gire") e, no fim, ele diz **"the cube is solved"** ("o cubo está resolvido"). A instrução atual aparece grande no topo da tela do Show, para ler olhando o celular.
 
+## Autocorreção na performance
+- Se um giro sem querer for tomado como "cima" (o app insiste em "no, right forward"), girar a direita 2 vezes faz o app entender: ele diz "again, top forward" e você gira a face de cima.
+- Se você virar o cubo na mão ou a orientação estiver errada, o app percebe pelos giros "errados" e se reorienta sozinho; se não conseguir em 4 giros, ele pede "again, top forward" e "right forward" de novo.
+- Se você girar esquerda/baixo/trás sempre no outro sentido, depois de 2 vezes o app troca a opção "Inverter" daquela face sozinho.
+- Ajustes → Diagnóstico → "Copiar registro dos giros" copia o que foi pedido e o que o cubo sentiu.
+
 ## Idioma
 Em Ajustes → Idioma: **Português** ou **English** (padrão do CubeSmith: top/bottom/front/back/left/right, forward/reverse/double, com *Invert LEFT / BOTTOM / BACK* ligados). Inverter faz a face falar o sentido como se você olhasse a face oposta: "left forward" gira no mesmo sentido que "right forward".
 

@@ -226,6 +226,7 @@ struct UIRun: Codable {
     var target: String
     var display: String?   // instrução atual (o que aparece grande no topo)
     var last: Bool?        // é o último giro da etapa
+    var turned: String?    // o último giro que você fez, falado do mesmo jeito (para conferir)
 }
 
 struct EstadoUI: Codable {

@@ -14,6 +14,7 @@ struct AjustesView: View {
                 secaoSegurar
                 secaoTela
                 secaoPadroes
+                secaoDiagnostico
             }
             .navigationTitle("Ajustes")
         }
@@ -194,6 +195,26 @@ struct AjustesView: View {
                 }
             }
             .onDelete { idx in m.padroesProprios.remove(atOffsets: idx) }
+        }
+    }
+
+    @State private var copiado = false
+
+    @ViewBuilder
+    private var secaoDiagnostico: some View {
+        Section {
+            Button(copiado ? "Copiado! Cole no chat do Claude" : "Copiar registro dos giros") {
+                m.copiarRegistro { copiado = true }
+            }
+            HStack {
+                Text("Versão")
+                Spacer()
+                Text(m.versaoApp).foregroundColor(.secondary)
+            }
+        } header: {
+            Text("Diagnóstico")
+        } footer: {
+            Text("Se o app se atrapalhar numa performance, toque em \"Copiar registro dos giros\" logo depois e cole no chat: ele mostra cada giro pedido e cada giro que o cubo sentiu.")
         }
     }
 

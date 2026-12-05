@@ -65,8 +65,9 @@ struct ShowView: View {
         switch r.phase {
         case "guide":
             let n = r.next.count
-            if ingles { return n == 1 ? "last move" : "\(n) moves left" }
-            return n == 1 ? "último giro" : "faltam \(n) giros"
+            let feito = (r.turned ?? "").isEmpty ? "" : (ingles ? "  ·  you turned: " : "  ·  você girou: ") + (r.turned ?? "")
+            if ingles { return (n == 1 ? "last move" : "\(n) moves left") + feito }
+            return (n == 1 ? "último giro" : "faltam \(n) giros") + feito
         default:
             return r.phaseLabel
         }

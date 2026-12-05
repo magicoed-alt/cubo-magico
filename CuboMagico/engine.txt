@@ -34,11 +34,11 @@ var Engine = (function () {
 	var LETTER = ['U', 'R', 'F', 'D', 'L', 'B'];
 	var LETTER_SPEECH = ['u', 'érre', 'éfe', 'dê', 'éle', 'bê'];
 	var TXT = {
-		pt: { now: 'agora gire ', correct: 'corrige, ', no: 'não, ', error: 'erro', second: 'falta o segundo cubo',
+		pt: { now: 'agora gire ', correct: 'corrige, ', no: 'não, ', again: 'de novo, ', error: 'erro', second: 'falta o segundo cubo',
 			solved: 'o cubo está resolvido', matched: 'os cubos estão iguais', patternDone: 'padrão pronto',
 			solveName: 'resolver o cubo', matchName: 'igualar os cubos',
 			letters: LETTER_SPEECH, powers: ['', ' dois', ' linha'], patterns: {} },
-		en: { now: 'now turn ', correct: 'correction, ', no: 'no, ', error: 'error', second: 'the second cube is missing',
+		en: { now: 'now turn ', correct: 'correction, ', no: 'no, ', again: 'again, ', error: 'error', second: 'the second cube is missing',
 			solved: 'the cube is solved', matched: 'the cubes match', patternDone: 'the pattern is ready',
 			solveName: 'solve the cube', matchName: 'matching cubes',
 			letters: ['U', 'R', 'F', 'D', 'L', 'B'], powers: ['', ' two', ' prime'],
@@ -56,6 +56,16 @@ var Engine = (function () {
 
 	// face interna (URFDLB do cubo) -> posição física conforme o cubo é segurado
 	function usaOrientacaoAuto() { return cfg.orientMode == 'auto' && cfg.speechMode != 'cores'; }
+	function mapaPara(top, right) {
+		var up = VEC[top], rt = VEC[right], fr = cross(rt, up), map = [];
+		for (var i = 0; i < 6; i++) {
+			var v = VEC[i];
+			if (dot(v, up) == 1) map[i] = 0; else if (dot(v, up) == -1) map[i] = 3;
+			else if (dot(v, rt) == 1) map[i] = 1; else if (dot(v, rt) == -1) map[i] = 4;
+			else if (dot(v, fr) == 1) map[i] = 2; else map[i] = 5;
+		}
+		return map;
+	}
 	function physMap() {
 		var up, fr, rt;
 		if (run && run.orient && run.orient.top >= 0 && run.orient.right >= 0) {
@@ -141,6 +151,18 @@ var Engine = (function () {
 	// ---------------- rotina ----------------
 	var run = null;
 	var out = [];
+	// registro dos últimos eventos (Ajustes → Diagnóstico → Copiar registro)
+	var LOG = [], logT0 = 0;
+	function log(t, txt) {
+		if (!logT0) logT0 = t;
+		LOG.push(((t - logT0) / 1000).toFixed(1) + 's ' + txt);
+		if (LOG.length > 150) LOG.shift();
+	}
+	function nomeGiro(m) {
+		if (m < 0) return '? (2 giros juntos)';
+		var mi = moveInfo(m);
+		return mi.speech + ' [' + C.moveName(m) + ']';
+	}
 	function speak(text) {
 		if (!text) return;
 		var u = out.length ? out[out.length - 1] : null;
@@ -188,7 +210,7 @@ var Engine = (function () {
 		run.phaseStart = t;
 		run.active = -1; run.plan = []; run.S = []; run.idx = 0; run.half = false;
 		run.batchEnd = 0; run.lastAct = t; run.repeats = 0; run.message = '';
-		run.orient = null; run.lastText = ''; run.halfRem = -1;
+		run.orient = null; run.lastText = ''; run.halfRem = -1; run.obs = []; run.dirMiss = {}; run.wrongStreak = 0;
 		speak(stepAnnounce(run.steps[run.stepIndex]));
 	}
 
@@ -208,6 +230,7 @@ var Engine = (function () {
 		var p = plan(cur, target, budget);
 		if (!p) { run.message = 'Estado impossível (cubo descalibrado?)'; speak(T().error); return false; }
 		run.plan = p;
+		log(t, (prefixo ? 'RECALCULOU ' : 'plano ') + p.length + ' giros: ' + p.map(function (m) { return C.moveName(m); }).join(' '));
 		run.S = [cur];
 		for (var i = 0; i < p.length; i++) run.S.push(C.applyMove(run.S[i], p[i]));
 		run.idx = 0; run.half = false; run.halfRem = -1;
@@ -255,6 +278,9 @@ var Engine = (function () {
 		}
 		if (run.phase == 'wait' || run.phase == 'fim') return;   // mistura em andamento
 		var st = run.steps[run.stepIndex];
+		var lm = cubes[k].lastMove;
+		log(t, run.phase + ' cubo' + (k + 1) + ' girou ' + nomeGiro(lm) +
+			(run.phase == 'guide' && k == run.active && run.plan[run.idx] !== undefined ? '  (pedido: ' + nomeGiro(run.plan[run.idx]) + ')' : ''));
 		if (run.phase == 'armed' || (run.phase == 'orient1' && k == run.active)) {
 			if (st.type == 'match' && !cubes[1 - k].state) {
 				run.message = 'Conecte o segundo cubo';
@@ -267,6 +293,8 @@ var Engine = (function () {
 				run.orient = { top: ~~(cubes[k].lastMove / 3), right: -1 };
 				if (cubes[k].lastMove < 0) run.orient.top = -1;
 				if (run.orient.top < 0) { instrucao(textoOrient1(), t); run.phase = 'orient1'; return; }
+				run.armState = cubes[k].prev;   // estado antes do giro de cima (para saber se ele foi desfeito)
+				run.sameAxis = 0;
 				run.phase = 'orient2';
 				instrucao(textoOrient2(), t);
 				return;
@@ -275,19 +303,56 @@ var Engine = (function () {
 			buildPlan(t, cfg.optimizeMs);
 			return;
 		}
-		if (run.phase == 'orient1' || run.phase == 'orient2') {
+		if (run.phase == 'orient1' || run.phase == 'orient2' || run.phase == 'orient1r') {
 			if (k != run.active) return;
+			var f = lm >= 0 ? ~~(lm / 3) : -1;
 			if (run.phase == 'orient2') {
-				var f = cubes[k].lastMove >= 0 ? ~~(cubes[k].lastMove / 3) : -1;
+				if (run.armState && C.equals(cubes[k].state, run.armState)) {
+					// desfez o giro de cima: foi sem querer. Pede "cima" de novo
+					log(t, 'giro de cima desfeito: pede cima de novo');
+					run.phase = 'orient1'; run.orient = null;
+					instrucao(textoOrient1(), t);
+					return;
+				}
+				if (f >= 0 && eixo(f) == eixo(run.orient.top)) {
+					run.sameAxis = (run.sameAxis || 0) + 1;
+					if (run.sameAxis >= 2) {
+						// 2 vezes no mesmo eixo: o "cima" aprendido deve ter sido um giro sem querer.
+						// Este giro é a DIREITA; agora pede a face de cima de novo.
+						log(t, 'cima aprendido parece errado: direita = ' + C.FACES[f] + ', pede cima de novo');
+						run.orient = { top: -1, right: f }; run.sameAxis = 0;
+						run.phase = 'orient1r';
+						instrucao(T().again + textoOrient1(), t);
+						return;
+					}
+				}
 				if (f < 0 || eixo(f) == eixo(run.orient.top)) {
-					// girou cima ou baixo de novo: corrige
 					instrucao(T().no + textoOrient2(), t);
 					return;
 				}
 				run.orient.right = f;
-				viewOrient = { top: run.orient.top, right: f };
-				run.phase = 'guide';
-				buildPlan(t, cfg.optimizeMs);
+				fimOrientacao(t);
+				return;
+			}
+			if (run.phase == 'orient1r') {
+				if (f >= 0 && eixo(f) == eixo(run.orient.right)) {
+					run.sameAxis = (run.sameAxis || 0) + 1;
+					if (run.sameAxis >= 2) {
+						// insistiu no mesmo eixo: então ESTE é o de cima; pede a direita
+						log(t, 'cima = ' + C.FACES[f] + ', pede direita de novo');
+						run.orient = { top: f, right: -1 }; run.sameAxis = 0;
+						run.armState = cubes[k].prev;
+						run.phase = 'orient2';
+						instrucao(T().again + textoOrient2(), t);
+						return;
+					}
+				}
+				if (f < 0 || eixo(f) == eixo(run.orient.right)) {
+					instrucao(T().no + textoOrient1(), t);
+					return;
+				}
+				run.orient.top = f;
+				fimOrientacao(t);
 			}
 			return;
 		}
@@ -302,6 +367,7 @@ var Engine = (function () {
 		var j = -1;
 		for (var i = 0; i < run.S.length; i++) if (C.equals(cur, run.S[i])) { j = i; break; }
 		if (j > run.idx) {
+			run.wrongStreak = 0;
 			run.idx = j; run.half = false; run.halfRem = -1; run.lastAct = t; run.repeats = 0;
 			if (run.idx >= run.batchEnd) announce(t);
 			else run.lastText = batchText();
@@ -321,8 +387,77 @@ var Engine = (function () {
 				return;
 			}
 		}
-		// giro errado: recalcula a partir de onde está e avisa
+		// giro errado: talvez a orientação aprendida esteja errada (giro sem querer, cubo virado na mão)
+		// ou o sentido de esquerda/baixo/trás esteja trocado. Tenta descobrir e se ajustar sozinho.
+		autoAjuste(lm, m, t);
+		run.wrongStreak = (run.wrongStreak || 0) + 1;
+		if (run.wrongStreak >= 4 && usaOrientacaoAuto()) {
+			// muitos giros errados seguidos e nada explicou: aprende a orientação de novo
+			log(t, 'AJUSTE: 4 giros errados seguidos -> pede cima e direita de novo');
+			run.wrongStreak = 0; run.obs = [];
+			run.phase = 'orient1'; run.orient = null; run.plan = []; run.S = []; run.idx = 0;
+			instrucao(T().again + textoOrient1(), t);
+			return;
+		}
 		buildPlan(t, 150, T().correct);
+	}
+
+	// O giro pedido (m) foi falado como "posição ph + palavra". Explica o giro feito (lm)
+	// se, numa orientação 'mp', a posição ph é a face de lm com o mesmo sentido.
+	function explica(mp, o) {
+		var g = mp.indexOf(o.ph);
+		if (~~(o.lm / 3) != g) return false;
+		if (o.p == 1) return true;            // pedido duplo: um quarto em qualquer sentido serve
+		return o.lm % 3 == o.p;
+	}
+	var INV_KEY = { 3: 'invertBottom', 4: 'invertLeft', 5: 'invertBack' };
+	function autoAjuste(lm, m, t) {
+		if (lm < 0 || m === undefined || !usaOrientacaoAuto() || cfg.speechMode != 'posicao' || !run.orient) return;
+		var face = ~~(m / 3), p = m % 3, ph = physMap()[face];
+		// 1) face certa, sentido ao contrário em esquerda/baixo/trás: ele usa a outra convenção
+		if (~~(lm / 3) == face && p != 1 && lm % 3 == 2 - p && INV_KEY[ph]) {
+			run.dirMiss = run.dirMiss || {};
+			run.dirMiss[ph] = (run.dirMiss[ph] || 0) + 1;
+			if (run.dirMiss[ph] >= 2) {
+				var k = INV_KEY[ph];
+				cfg[k] = !cfg[k];
+				run.dirMiss[ph] = 0;
+				out.push({ type: 'setConfig', key: k, value: cfg[k] });
+				run.message = 'Ajustei o sentido de ' + POS[ph].toUpperCase() + ' (inverter ' + (cfg[k] ? 'ligado' : 'desligado') + ')';
+				log(t, 'AJUSTE: sentido de ' + POS[ph] + ' trocado 2x -> ' + k + ' = ' + cfg[k]);
+			}
+			return;
+		}
+		// 2) orientação: procura a única orientação que explica os últimos giros errados
+		run.obs = (run.obs || []).concat([{ ph: ph, p: p, lm: lm }]).slice(-4);
+		for (var n = 2; n <= run.obs.length; n++) {
+			var ult = run.obs.slice(-n), achadas = [];
+			for (var a = 0; a < 6; a++) for (var b = 0; b < 6; b++) {
+				if (eixo(a) == eixo(b)) continue;
+				var mp = mapaPara(a, b), todas = true;
+				for (var i = 0; i < ult.length; i++) if (!explica(mp, ult[i])) { todas = false; break; }
+				if (todas) achadas.push([a, b]);
+			}
+			if (achadas.length == 0) return;          // não é orientação (erro de giro mesmo)
+			if (achadas.length == 1) {
+				var o = achadas[0];
+				if (o[0] == run.orient.top && o[1] == run.orient.right) return;
+				run.orient = { top: o[0], right: o[1] };
+				viewOrient = { top: o[0], right: o[1] };
+				run.obs = [];
+				run.message = 'Orientação corrigida sozinha';
+				log(t, 'AJUSTE: orientação corrigida -> cima = ' + C.FACES[o[0]] + ', direita = ' + C.FACES[o[1]]);
+				return;
+			}
+		}
+	}
+
+	function fimOrientacao(t) {
+		run.obs = []; run.wrongStreak = 0;
+		viewOrient = { top: run.orient.top, right: run.orient.right };
+		log(t, 'orientação: cima = ' + C.FACES[run.orient.top] + ', direita = ' + C.FACES[run.orient.right]);
+		run.phase = 'guide';
+		buildPlan(t, cfg.optimizeMs);
 	}
 
 	function armar(t) {
@@ -341,7 +476,7 @@ var Engine = (function () {
 		if (run.phase == 'wait') {
 			var ref = Math.max(lastMoveAny, run.phaseStart);
 			if (t - ref >= cfg.waitAfterMix * 1000) armar(t);
-		} else if (run.phase == 'guide' || run.phase == 'orient1' || run.phase == 'orient2' || (run.phase == 'armed' && run.lastText)) {
+		} else if (run.phase == 'guide' || run.phase == 'orient1' || run.phase == 'orient2' || run.phase == 'orient1r' || (run.phase == 'armed' && run.lastText)) {
 			if (cfg.repeatAfter > 0 && run.repeats < cfg.maxRepeats && t - run.lastAct >= cfg.repeatAfter * 1000) {
 				speak(run.phase == 'guide' ? batchText() : run.lastText);
 				run.repeats++; run.lastAct = t;
@@ -360,6 +495,7 @@ var Engine = (function () {
 		c.raw = p.state;
 		var st = C.mult(c.calibInv, p.state);
 		var prev = c.state;
+		c.prev = prev;
 		c.state = st;
 		if (prev && !C.equals(prev, st)) {
 			c.lastMove = C.findMove(prev, st);
@@ -374,6 +510,8 @@ var Engine = (function () {
 		arg = arg || {};
 		switch (name) {
 			case 'start':
+				log(t, '--- início: idioma ' + cfg.language + ', fala ' + cfg.speechMode + ', inverter L/D/B ' +
+					(cfg.invertLeft ? 1 : 0) + (cfg.invertBottom ? 1 : 0) + (cfg.invertBack ? 1 : 0));
 				var steps = (arg.steps || []).filter(function (s) { return s && STEP_NAMES[s.type]; });
 				if (!steps.length) break;
 				run = { name: arg.name || 'Rotina', steps: steps, stepIndex: 0, doneText: '' };
@@ -389,7 +527,7 @@ var Engine = (function () {
 				else if (run.phase == 'armed') cue(cfg.readyCue, cfg.readyText);
 				break;
 			case 'reorient':   // você girou o cubo na mão: aprende de novo cima e direita
-				if (run && run.active >= 0 && (run.phase == 'guide' || run.phase == 'orient2' || run.phase == 'orient1') && usaOrientacaoAuto()) {
+				if (run && run.active >= 0 && (run.phase == 'guide' || run.phase == 'orient2' || run.phase == 'orient1' || run.phase == 'orient1r') && usaOrientacaoAuto()) {
 					run.phase = 'orient1'; run.orient = null; run.plan = []; run.S = []; run.idx = 0;
 					instrucao(textoOrient1(), t);
 				} else if (run && run.phase != 'fim') startStep(t);
@@ -431,6 +569,8 @@ var Engine = (function () {
 		return take();
 	}
 
+	function logText() { return LOG.join('\n'); }
+
 	function config(json) {
 		var o = typeof json == 'string' ? JSON.parse(json) : json;
 		var n = clone(DEF);
@@ -453,7 +593,7 @@ var Engine = (function () {
 		switch (run.phase) {
 			case 'wait': return stepAnnounce(st);
 			case 'armed': return run.lastText || stepAnnounce(st);
-			case 'orient1': case 'orient2': return run.lastText;
+			case 'orient1': case 'orient2': case 'orient1r': return run.lastText;
 			case 'guide': return batchText();
 			case 'fim': return run.doneText || '';
 		}
@@ -481,10 +621,10 @@ var Engine = (function () {
 			}
 			var labels = cfg.language == 'en' ? { wait: 'Waiting for the mix to end',
 				armed: usaOrientacaoAuto() ? 'Ready — turn the TOP face of the cube you pick' : 'Ready — turn the cube you pick',
-				orient1: 'Turn the TOP face', orient2: 'Turn the RIGHT face',
+				orient1: 'Turn the TOP face', orient1r: 'Turn the TOP face', orient2: 'Turn the RIGHT face',
 				guide: 'Guiding', fim: 'Routine finished' } : { wait: 'Aguardando a mistura terminar',
 				armed: usaOrientacaoAuto() ? 'Pronto — gire a face de CIMA do cubo que você pegar' : 'Pronto — gire o cubo que você pegar',
-				orient1: 'Gire a face de CIMA', orient2: 'Gire a face da DIREITA',
+				orient1: 'Gire a face de CIMA', orient1r: 'Gire a face de CIMA', orient2: 'Gire a face da DIREITA',
 				guide: 'Guiando', fim: 'Rotina concluída' };
 			u.run = {
 				name: run.name, phase: run.phase, phaseLabel: labels[run.phase] || run.phase,
@@ -493,6 +633,7 @@ var Engine = (function () {
 				active: run.active, next: next, total: run.plan.length, done: run.idx,
 				half: !!run.half, message: run.message || '',
 				display: displayText(), last: run.phase == 'guide' && run.batchEnd >= run.plan.length,
+				turned: (run.phase == 'guide' && run.active >= 0 && cubes[run.active].lastMove >= 0) ? moveInfo(cubes[run.active].lastMove).speech : '',
 				target: (run.phase == 'guide' && run.target) ? C.toFacelet(run.target) : ''
 			};
 		}
@@ -523,7 +664,7 @@ var Engine = (function () {
 
 	return {
 		config: config, feed: feed, tick: function (t) { tick(t); return take(); }, cmd: cmd, ui: ui,
-		initSolver: initSolver, patterns: patterns, moveLabels: moveLabels, _plan: plan, _cubes: cubes
+		initSolver: initSolver, patterns: patterns, logText: logText, moveLabels: moveLabels, _plan: plan, _cubes: cubes
 	};
 })();
 
@@ -540,5 +681,6 @@ function E_ui() { return Engine.ui(); }
 function E_init() { Engine.initSolver(); return 'ok'; }
 function E_patterns() { return Engine.patterns(); }
 function E_moves() { return Engine.moveLabels(); }
+function E_log() { return Engine.logText(); }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
